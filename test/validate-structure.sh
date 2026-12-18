@@ -36,7 +36,7 @@ check      "marketplace source points at plugin root" "$(jq -r '.plugins[0].sour
 HJ="$ROOT/hooks/hooks.json"
 check_file "hooks.json exists"        "$HJ"
 check      "hooks.json is valid JSON" "$(valid_json "$HJ")" "ok"
-check      "hooks.json registers a PostToolUse hook" "$(jq -r '.PostToolUse[0].matcher // empty' "$HJ")" "Write|Edit"
+check      "hooks.json registers a PostToolUse hook" "$(jq -r '.hooks.PostToolUse[0].matcher // empty' "$HJ")" "Write|Edit"
 grep -q 'CLAUDE_PLUGIN_ROOT' "$HJ" && r=ok || r=missing
 check      "hooks.json uses \${CLAUDE_PLUGIN_ROOT} for portability" "$r" "ok"
 check      "hooks.json has no hardcoded /Users/ paths" "$(grep -c '/Users/' "$HJ" || true)" "0"
@@ -67,6 +67,18 @@ for d in "$ROOT"/skills/*/; do
   # description: must be present and non-empty
   desc="$(awk -F'description: *' '/^description:/{print $2; exit}' "$skill" | tr -d '\r')"
   check_nonempty "skills/$name has a non-empty description" "$desc"
+
+  # Frontmatter must parse as strict YAML (catches unquoted colons in descriptions)
+  if command -v ruby >/dev/null 2>&1; then
+    yaml_ok="$(ruby -ryaml -e '
+      text = File.read(ARGV[0], encoding: "UTF-8")
+      parts = text.split(/^---\s*$/, 3)
+      abort "missing fences" unless parts.length >= 3
+      data = YAML.safe_load(parts[1])
+      abort "not a mapping" unless data.is_a?(Hash) && data["name"] == ARGV[1] && data["description"].is_a?(String)
+    ' "$skill" "$name" >/dev/null 2>&1 && echo ok || echo invalid)"
+    check "skills/$name frontmatter is valid strict YAML" "$yaml_ok" "ok"
+  fi
 done
 check "found the expected number of skills" "$found" "$EXPECTED_SKILLS"
 
